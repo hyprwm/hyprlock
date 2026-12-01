@@ -16,7 +16,7 @@ Hyprland's simple, yet multi-threaded and GPU-accelerated screen locking utility
 ![](https://i.ibb.co/8Bd98BP/20240220-00h12m46s.png)
 
 ## Docs / Configuration
-[See the wiki](https://wiki.hyprland.org/Hypr-Ecosystem/hyprlock/)
+[See the wiki](https://wiki.hypr.land/hypr-ecosystem/user/hyprlock/)
 
 ## Arch install
 ```sh
