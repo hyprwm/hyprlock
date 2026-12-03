@@ -2,7 +2,7 @@ name: Nix (Update Inputs)
 
 on:
   schedule:
-    - cron: "44 3 1/14 * *"
+    - cron: "20 6 1/14 * *"
   workflow_dispatch:
 
 jobs:
