@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Auth.hpp"
+#include "FingerprintRecovery.hpp"
 
 #include <memory>
 #include <optional>
@@ -24,6 +25,7 @@ class CFingerprint : public IAuthImplementation {
 
   private:
     struct SDBUSState {
+        std::unique_ptr<sdbus::IProxy> bus;
         std::unique_ptr<sdbus::IProxy> device;
 
         bool                           abort        = false;
@@ -32,6 +34,8 @@ class CFingerprint : public IAuthImplementation {
         int                            claimRetries = 0;
         bool                           sleeping     = false;
         bool                           verifying    = false;
+        bool                           recovering   = false;
+        CFingerprintRecovery           recovery;
     } m_sDBUSState;
 
     std::string m_sFingerprintReady;
@@ -43,6 +47,8 @@ class CFingerprint : public IAuthImplementation {
     void        handleVerifyStatus(const std::string& result, const bool done);
 
     bool        createDeviceProxy();
+    bool        scheduleRecovery(const std::string& reason);
+    void        recover();
     void        claimDevice();
     void        startVerify(bool isRetry = false);
     bool        stopVerify();

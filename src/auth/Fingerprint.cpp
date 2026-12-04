@@ -79,6 +79,26 @@ void CFingerprint::init() {
         return;
     }
 
+    try {
+        m_sDBUSState.bus = sdbus::createProxy(*g_dbus->m_connection, sdbus::ServiceName{"org.freedesktop.DBus"}, sdbus::ObjectPath{"/org/freedesktop/DBus"});
+        m_sDBUSState.bus->uponSignal("NameOwnerChanged").onInterface("org.freedesktop.DBus").call([this](const std::string& name, const std::string& oldOwner, const std::string& newOwner) {
+            if (!isSignalFromService(sdbus::ServiceName{"org.freedesktop.DBus"}) || name != "net.reactivated.Fprint")
+                return;
+            if (m_sDBUSState.done || m_sDBUSState.abort || m_sDBUSState.sleeping || g_pHyprlock->isFadingOutOrTerminating())
+                return;
+
+            // A new owner at startup is our own Claim activating fprintd; only an
+            // existing owner going away (or changing) drops our claim.
+            if (newOwner.empty() || !oldOwner.empty() || m_sDBUSState.recovery.exhausted()) {
+                Log::logger->log(Log::INFO, "fprint: service owner changed ({} -> {})", oldOwner, newOwner);
+                m_sDBUSState.recovery.reset();
+                scheduleRecovery("fprintd restarted");
+            }
+        });
+    } catch (const sdbus::Error& e) {
+        Log::logger->log(Log::WARN, "fprint: could not watch the Fprint service owner ({})", e.what());
+    }
+
     g_dbus->m_freedesktopLogin1->getPropertyAsync("PreparingForSleep")
         .onInterface(LOGIN_MANAGER)
         .uponReplyInvoke([this](std::optional<sdbus::Error> e, sdbus::Variant preparingForSleep) {
@@ -99,8 +119,17 @@ void CFingerprint::init() {
             return;
         Log::logger->log(Log::INFO, "fprint: PrepareForSleep (start: {})", start);
         m_sDBUSState.sleeping = start;
-        if (!m_sDBUSState.sleeping && !m_sDBUSState.verifying)
+        if (m_sDBUSState.sleeping)
+            return;
+
+        m_sDBUSState.recovery.reset();
+        if (!m_sDBUSState.verifying)
             startVerify();
+        else
+            // The suspend status may never have arrived (fprintd restarted while
+            // asleep), leaving verifying true without a live VerifyStart on the
+            // new daemon. Rebuild the session instead of trusting the flag.
+            scheduleRecovery("wake with verification still active");
     });
 }
 
@@ -125,8 +154,12 @@ bool CFingerprint::checkWaiting() {
 }
 
 void CFingerprint::terminate() {
+    // Drop the bus proxy before hyprlock tears down the D-Bus connection.
+    m_sDBUSState.bus.reset();
     if (!m_sDBUSState.abort)
         releaseDevice();
+    else
+        m_sDBUSState.device.reset();
 }
 
 bool CFingerprint::createDeviceProxy() {
@@ -182,6 +215,10 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
         Log::logger->log(Log::INFO, "fprint: device suspended");
         return;
     }
+    // Any status other than an error means the reader is answering.
+    if (matchResult != MATCH_INVALID && matchResult != MATCH_UNKNOWN_ERROR && matchResult != MATCH_DISCONNECTED)
+        m_sDBUSState.recovery.reset();
+
     switch (matchResult) {
         case MATCH_INVALID: Log::logger->log(Log::WARN, "fprint: unknown status: {}", result); break;
         case MATCH_NO_MATCH:
@@ -197,6 +234,8 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
             break;
         case MATCH_UNKNOWN_ERROR:
             stopVerify();
+            if (scheduleRecovery(result))
+                return;
             m_sFailureReason = "Fingerprint auth disabled (unknown error)";
             break;
         case MATCH_MATCHED:
@@ -221,6 +260,8 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
             m_sPrompt = "Remove your finger and try again";
             break;
         case MATCH_DISCONNECTED:
+            if (scheduleRecovery(result))
+                return;
             m_sFailureReason   = "Fingerprint device disconnected";
             m_sDBUSState.abort = true;
             break;
@@ -242,8 +283,11 @@ void CFingerprint::claimDevice() {
             Log::logger->log(Log::WARN, "fprint: could not claim device, {}", e->what());
 
             // A previous hyprlock instance might still hold the reader for a moment after unlocking.
-            if (e->getName() == "net.reactivated.Fprint.Error.AlreadyInUse" && m_sDBUSState.claimRetries++ < 10 && !g_pHyprlock->isFadingOutOrTerminating())
-                g_pHyprlock->addTimer(std::chrono::milliseconds(500), [](ASP<CTimer> self, void* data) { sc<CFingerprint*>(data)->claimDevice(); }, this);
+            if (e->getName() == "net.reactivated.Fprint.Error.AlreadyInUse") {
+                if (m_sDBUSState.claimRetries++ < 10 && !g_pHyprlock->isFadingOutOrTerminating())
+                    g_pHyprlock->addTimer(std::chrono::milliseconds(500), [](ASP<CTimer> self, void* data) { sc<CFingerprint*>(data)->claimDevice(); }, this);
+            } else
+                scheduleRecovery("could not claim device");
         } else {
             Log::logger->log(Log::INFO, "fprint: claimed device");
             startVerify();
@@ -254,8 +298,12 @@ void CFingerprint::claimDevice() {
 void CFingerprint::startVerify(bool isRetry) {
     m_sDBUSState.verifying = true;
     if (!m_sDBUSState.device) {
-        if (!createDeviceProxy())
+        if (!createDeviceProxy()) {
+            // The reader can be briefly missing right after resume while it re-enumerates.
+            m_sDBUSState.verifying = false;
+            scheduleRecovery("no fingerprint device");
             return;
+        }
 
         claimDevice();
         return;
@@ -264,6 +312,10 @@ void CFingerprint::startVerify(bool isRetry) {
     m_sDBUSState.device->callMethodAsync("VerifyStart").onInterface(DEVICE).withArguments(finger).uponReplyInvoke([this, isRetry](std::optional<sdbus::Error> e) {
         if (e) {
             Log::logger->log(Log::WARN, "fprint: could not start verifying, {}", e->what());
+            // Nothing to recover from when no finger is enrolled or polkit says no.
+            const auto NAME = e->getName();
+            if (NAME != "net.reactivated.Fprint.Error.NoEnrolledPrints" && NAME != "net.reactivated.Fprint.Error.PermissionDenied" && scheduleRecovery("could not start verifying"))
+                return;
             if (isRetry)
                 m_sFailureReason = "Fingerprint auth disabled (failed to restart)";
 
@@ -307,4 +359,37 @@ bool CFingerprint::releaseDevice() {
     m_sDBUSState.device.reset();
     Log::logger->log(Log::INFO, "fprint: released device");
     return true;
+}
+
+// Rebuild the session after the reader or fprintd failed: drop the claim and the
+// device object, then look the device up and claim it again. A new claim reopens
+// the reader (drivers reset it on open), and GetDefaultDevice finds it under a new
+// path if it re-enumerated or fprintd restarted. The delay lets fprintd finish
+// resuming the reader first; it refuses to close a suspended one.
+bool CFingerprint::scheduleRecovery(const std::string& reason) {
+    if (m_sDBUSState.recovering)
+        return true;
+
+    const auto DELAY = m_sDBUSState.recovery.next();
+    if (!DELAY) {
+        Log::logger->log(Log::WARN, "fprint: {}, giving up after {} recovery attempts", reason, CFingerprintRecovery::MAX_ATTEMPTS);
+        return false;
+    }
+
+    Log::logger->log(Log::INFO, "fprint: {}, recovering in {}ms (attempt {}/{})", reason, DELAY->count(), m_sDBUSState.recovery.attempts(), CFingerprintRecovery::MAX_ATTEMPTS);
+    m_sDBUSState.recovering = true;
+    g_pHyprlock->addTimer(*DELAY, [](ASP<CTimer> self, void* data) { sc<CFingerprint*>(data)->recover(); }, this);
+    return true;
+}
+
+void CFingerprint::recover() {
+    m_sDBUSState.recovering = false;
+
+    // Unlocked meanwhile, or asleep again (the wake restarts verification).
+    if (g_pHyprlock->isFadingOutOrTerminating() || m_sDBUSState.sleeping)
+        return;
+
+    stopVerify();
+    releaseDevice();
+    startVerify();
 }
