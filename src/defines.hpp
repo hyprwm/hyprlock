@@ -6,7 +6,6 @@
 #include <hyprgraphics/color/Color.hpp>
 
 using namespace Hyprutils::Memory;
-using namespace Hyprgraphics;
 
 using ResourceID = size_t;
 
