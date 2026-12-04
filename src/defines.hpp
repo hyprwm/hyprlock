@@ -3,10 +3,8 @@
 #include <hyprutils/memory/WeakPtr.hpp>
 #include <hyprutils/memory/UniquePtr.hpp>
 #include <hyprutils/memory/Atomic.hpp>
-#include <hyprgraphics/color/Color.hpp>
 
 using namespace Hyprutils::Memory;
-using namespace Hyprgraphics;
 
 using ResourceID = size_t;
 
