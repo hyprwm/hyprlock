@@ -508,8 +508,6 @@ void CHyprlock::run() {
         processTimers();
     }
 
-    const auto DPY = m_sWaylandState.display;
-
     // Wake threads so they observe m_bTerminate and exit; pending timers are dropped
     m_sLoopState.timerEvent = true;
     m_sLoopState.timerCV.notify_all();
@@ -525,6 +523,13 @@ void CHyprlock::run() {
     timersThr.join();
 
     // Now safe to destroy globals — no more timer callbacks can fire
+    cleanup();
+
+    Log::logger->log(Log::INFO, "Reached the end, exiting");
+}
+
+void CHyprlock::cleanup() {
+    const auto DPY  = m_sWaylandState.display;
     m_sWaylandState = {};
     dma             = {};
 
@@ -537,8 +542,6 @@ void CHyprlock::run() {
     wl_display_disconnect(DPY);
 
     g_dbus.reset();
-
-    Log::logger->log(Log::INFO, "Reached the end, exiting");
 }
 
 void CHyprlock::fadeOutAndUnlock() {

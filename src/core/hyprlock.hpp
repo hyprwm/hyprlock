@@ -123,6 +123,8 @@ class CHyprlock {
     void        removeDmabufListener();
 
   private:
+    void             cleanup();
+
     bool             m_lockAquired        = false;
     std::atomic_bool m_fadeOutOrTerminate = false;
     std::atomic_bool m_bTerminate         = false;
