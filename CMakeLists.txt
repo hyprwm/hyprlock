@@ -159,6 +159,32 @@ protocolnew("stable/viewporter" "viewporter" false)
 protocolnew("staging/cursor-shape" "cursor-shape-v1" false)
 protocolnew("stable/tablet" "tablet-v2" false)
 
+# Unit tests
+option(BUILD_TESTING "Build unit tests" OFF)
+
+if(BUILD_TESTING)
+  message(STATUS "Building tests")
+  enable_testing()
+
+  find_package(GTest CONFIG REQUIRED)
+  include(GoogleTest)
+
+  file(GLOB_RECURSE TESTFILES CONFIGURE_DEPENDS "tests/*.cpp")
+  add_executable(hyprlock_gtests ${TESTFILES} src/renderer/Texture.cpp)
+  target_include_directories(
+    hyprlock_gtests
+    PRIVATE "${CMAKE_SOURCE_DIR}/src"
+            $<TARGET_PROPERTY:OpenGL::GLES3,INTERFACE_INCLUDE_DIRECTORIES>
+            $<TARGET_PROPERTY:OpenGL::EGL,INTERFACE_INCLUDE_DIRECTORIES>)
+  target_link_libraries(hyprlock_gtests PRIVATE GTest::gtest_main PkgConfig::deps)
+
+  gtest_discover_tests(hyprlock_gtests TEST_FILTER "-*ExpectedFailure*")
+  gtest_discover_tests(
+    hyprlock_gtests
+    TEST_FILTER "*ExpectedFailure*"
+    PROPERTIES WILL_FAIL TRUE)
+endif()
+
 # Installation
 install(TARGETS hyprlock)
 
