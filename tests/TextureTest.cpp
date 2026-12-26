@@ -81,7 +81,7 @@ TEST(TextureTest, DestroyUnallocatedTexture) {
 // context and calling eglReleaseThread) before g_asyncResourceManager destroys its cached
 // CTexture instances. Calling glDeleteTextures without an active EGL context causes SIGSEGV
 // on NVIDIA drivers.
-TEST(TextureTest, DestroyTextureAfterEglTeardownExpectedFailure) {
+TEST(TextureTest, DestroyTextureAfterEglTeardown) {
     int dummyCtx = 0;
     resetMockState(&dummyCtx);
 
@@ -98,7 +98,7 @@ TEST(TextureTest, DestroyTextureAfterEglTeardownExpectedFailure) {
     EXPECT_EQ(g_mockState.deleteWithoutContextCalls, 0) << "glDeleteTextures was called after EGL context teardown (SIGSEGV on NVIDIA, issue #1092)";
 }
 
-TEST(TextureTest, DestructorAfterEglTeardownExpectedFailure) {
+TEST(TextureTest, DestructorAfterEglTeardown) {
     int dummyCtx = 0;
     resetMockState(&dummyCtx);
 

@@ -348,6 +348,7 @@ void CHyprlock::run() {
 
     if (!m_sWaylandState.sessionLock) {
         Log::logger->log(Log::CRIT, "Couldn't bind to ext-session-lock-v1, does your compositor support it?");
+        cleanup();
         exit(1);
     }
 
@@ -397,6 +398,7 @@ void CHyprlock::run() {
         m_sLoopState.timerCV.notify_all();
         if (g_pAuth)
             g_pAuth->terminate();
+        cleanup();
         exit(1);
     }
 
@@ -539,7 +541,8 @@ void CHyprlock::cleanup() {
     g_pRenderer.reset();
     g_pEGL.reset();
 
-    wl_display_disconnect(DPY);
+    if (DPY)
+        wl_display_disconnect(DPY);
 
     g_dbus.reset();
 }

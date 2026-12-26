@@ -1,4 +1,5 @@
 #include "Texture.hpp"
+#include <EGL/egl.h>
 
 CTexture::CTexture() {
     ; // naffin'
@@ -10,7 +11,8 @@ CTexture::~CTexture() {
 
 void CTexture::destroyTexture() {
     if (m_bAllocated) {
-        glDeleteTextures(1, &m_iTexID);
+        if (eglGetCurrentContext() != EGL_NO_CONTEXT)
+            glDeleteTextures(1, &m_iTexID);
         m_iTexID = 0;
     }
     m_bAllocated = false;
